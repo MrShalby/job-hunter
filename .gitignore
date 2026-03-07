@@ -1,0 +1,71 @@
+# Environment variables (NEVER commit .env with real secrets!)
+.env
+.env.local
+.env.*.local
+
+# Virtual environment
+env/
+venv/
+ENV/
+.venv
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Database files (optional - include if you want to track schema, exclude data)
+*.db
+*.sqlite
+*.sqlite3
+job_hunter.db
+
+# Logs
+logs/
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Sensitive files
+my documents/
+resume/
+*.pdf
+
+# Compiled playwright
+pw-browsers/
+
+# Temporary files
+.pytest_cache/
+.coverage
+htmlcov/
