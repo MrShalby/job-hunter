@@ -40,18 +40,7 @@ _FRAMEWORK_KEYWORDS: set[str] = {
 # Data model
 # ---------------------------------------------------------------------------
 
-from pydantic import BaseModel, Field
-
-
-class GitHubData(BaseModel):
-    """Structured output from GitHub profile analysis."""
-
-    username: str
-    languages: list[str] = Field(default_factory=list)
-    frameworks: list[str] = Field(default_factory=list)
-    topics: list[str] = Field(default_factory=list)
-    bio: Optional[str] = None
-    public_repos: int = 0
+from models import GitHubData
 
 
 # ---------------------------------------------------------------------------

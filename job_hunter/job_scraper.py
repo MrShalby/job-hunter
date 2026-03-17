@@ -17,25 +17,10 @@ from typing import Optional
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
-from pydantic import BaseModel, Field
-
+from models import JobListing
 from utils import clean_text, truncate
 
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Data model
-# ---------------------------------------------------------------------------
-
-class JobListing(BaseModel):
-    """A single job posting extracted from a career page."""
-
-    title: str
-    location: str = "Not specified"
-    description: str = ""
-    apply_link: str = ""
-    company_name: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +63,65 @@ _LOCATION_SELECTORS = [
 
 
 # ---------------------------------------------------------------------------
+# Adapters
+# ---------------------------------------------------------------------------
+
+class BaseAdapter:
+    """Base class for site-specific scraping strategies."""
+    def matches(self, url: str) -> bool: return False
+    async def extract(self, page, base_url: str) -> list[JobListing]: return []
+
+class GreenhouseAdapter(BaseAdapter):
+    def matches(self, url: str) -> bool: return "boards.greenhouse.io" in url
+    async def extract(self, page, base_url: str) -> list[JobListing]:
+        listings = []
+        # Wait for job row selector
+        try:
+            await page.wait_for_selector(".opening", timeout=5000)
+            rows = await page.query_selector_all(".opening")
+            for row in rows:
+                link_el = await row.query_selector("a")
+                title = await link_el.inner_text()
+                href = await link_el.get_attribute("href")
+                loc_el = await row.query_selector(".location")
+                location = await loc_el.inner_text() if loc_el else "Remote"
+                
+                listings.append(JobListing(
+                    title=title.strip(),
+                    location=location.strip(),
+                    description="", # Summary usually requires clicking
+                    apply_link=urljoin(base_url, href) if href else ""
+                ))
+        except: pass
+        return listings
+
+class LeverAdapter(BaseAdapter):
+    def matches(self, url: str) -> bool: return "jobs.lever.co" in url
+    async def extract(self, page, base_url: str) -> list[JobListing]:
+        listings = []
+        try:
+            await page.wait_for_selector(".posting", timeout=5000)
+            rows = await page.query_selector_all(".posting")
+            for row in rows:
+                title_el = await row.query_selector("h5")
+                link_el = await row.query_selector("a.posting-btn-submit")
+                if not title_el or not link_el: continue
+                
+                title = await title_el.inner_text()
+                href = await link_el.get_attribute("href")
+                loc_el = await row.query_selector(".location")
+                location = await loc_el.inner_text() if loc_el else "Remote"
+                
+                listings.append(JobListing(
+                    title=title.strip(),
+                    location=location.strip(),
+                    description="",
+                    apply_link=href or ""
+                ))
+        except: pass
+        return listings
+
+# ---------------------------------------------------------------------------
 # Scraper
 # ---------------------------------------------------------------------------
 
@@ -86,6 +130,7 @@ class JobScraper:
 
     def __init__(self, playwright_timeout: int = 30000):
         self._timeout = playwright_timeout
+        self._adapters = [GreenhouseAdapter(), LeverAdapter()]
 
     # ------------------------------------------------------------------
     # Public API
@@ -109,7 +154,7 @@ class JobScraper:
     # ------------------------------------------------------------------
 
     async def _scrape_async(self, career_url: str, base_url: str) -> list[JobListing]:
-        """Async playwright scraper."""
+        """Async playwright scraper with adapter support."""
         from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
 
         listings: list[JobListing] = []
@@ -127,10 +172,20 @@ class JobScraper:
 
             try:
                 await page.goto(career_url, timeout=self._timeout, wait_until="domcontentloaded")
-                # Give JS one second to render dynamic content
                 await page.wait_for_timeout(2000)
-                html = await page.content()
-                listings = self._parse_html(html, base_url)
+                
+                # Check for matching adapter
+                adapter_found = False
+                for adapter in self._adapters:
+                    if adapter.matches(career_url):
+                        listings = await adapter.extract(page, base_url)
+                        if listings:
+                            adapter_found = True
+                            break
+                
+                if not adapter_found:
+                    html = await page.content()
+                    listings = self._parse_html(html, base_url)
 
             except PlaywrightTimeout:
                 logger.warning("Playwright timeout loading '%s'", career_url)

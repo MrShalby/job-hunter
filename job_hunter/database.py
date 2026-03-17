@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS companies (
     website         TEXT    NOT NULL UNIQUE,
     country         TEXT,
     career_url      TEXT,
+    platform        TEXT, -- Greenhouse, Lever, etc.
     last_scanned_at TEXT,
     created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
@@ -54,8 +55,58 @@ CREATE TABLE IF NOT EXISTS matched_jobs (
     job_id          INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
     match_score     REAL    NOT NULL,
     match_reason    TEXT,
+    scoring_json    TEXT, -- Detailed breakdown
     notified        INTEGER NOT NULL DEFAULT 0,
     matched_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    key             TEXT    NOT NULL UNIQUE,
+    value           TEXT    NOT NULL,
+    updated_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS interaction_history (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id          INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    event_type      TEXT    NOT NULL, -- CLICK, IGNORE, SAVE, APPLY
+    created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS applications (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id          INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
+    status          TEXT    NOT NULL, -- SHORTLISTED, APPLIED, INTERVIEW, OFFER, REJECTED
+    notes           TEXT,
+    resume_version  TEXT,
+    applied_at      TEXT,
+    updated_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS scraper_logs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    url             TEXT    NOT NULL,
+    status          TEXT    NOT NULL, -- SUCCESS, FAILED
+    error_message   TEXT,
+    duration_ms     INTEGER,
+    created_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS skill_gaps (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    skill           TEXT    NOT NULL UNIQUE,
+    frequency       INTEGER NOT NULL DEFAULT 1,
+    impact_score    REAL    NOT NULL DEFAULT 0.0,
+    updated_at      TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS analytics_metrics (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    metric_name     TEXT    NOT NULL,
+    metric_value    REAL    NOT NULL,
+    dimension       TEXT, -- e.g. company, category
+    recorded_at     TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 """
 
@@ -110,6 +161,16 @@ class Database:
                 "SELECT id FROM companies WHERE website = ?", (website,)
             ).fetchone()
             return row["id"] if row else -1
+
+    def mark_notified(self, job_ids: list[int]) -> None:
+        """Mark a list of Job IDs as notified in matched_jobs."""
+        if not job_ids:
+            return
+        with self._connect() as conn:
+            conn.executemany(
+                "UPDATE matched_jobs SET notified = 1 WHERE job_id = ?",
+                [(jid,) for jid in job_ids],
+            )
 
     def update_career_url(self, company_id: int, career_url: str) -> None:
         """Persist the detected career page URL and scan timestamp."""
@@ -178,56 +239,106 @@ class Database:
     # ------------------------------------------------------------------
 
     def insert_matched_job(
-        self, job_id: int, score: float, reason: str
+        self, job_id: int, score: float, reason: str, scoring_json: str = None
     ) -> Optional[int]:
         """Persist a matched job. Returns row id or None if duplicate."""
         with self._connect() as conn:
             try:
                 cursor = conn.execute(
                     """
-                    INSERT INTO matched_jobs (job_id, match_score, match_reason)
-                    VALUES (?, ?, ?)
+                    INSERT INTO matched_jobs (job_id, match_score, match_reason, scoring_json)
+                    VALUES (?, ?, ?, ?)
                     """,
-                    (job_id, score, reason),
+                    (job_id, score, reason, scoring_json),
                 )
                 return cursor.lastrowid
             except sqlite3.IntegrityError:
                 return None
 
-    def get_unnotified_matched_jobs(self) -> list[sqlite3.Row]:
-        """
-        Return matched jobs that haven't been sent via Telegram yet.
-        Joins with jobs and companies tables for a complete payload.
-        """
-        with self._connect() as conn:
-            return conn.execute(
-                """
-                SELECT
-                    mj.id        AS matched_id,
-                    mj.match_score,
-                    mj.match_reason,
-                    j.id         AS job_id,
-                    j.title,
-                    j.location,
-                    j.apply_link,
-                    c.name       AS company_name
-                FROM matched_jobs mj
-                JOIN jobs      j ON j.id = mj.job_id
-                JOIN companies c ON c.id = j.company_id
-                WHERE mj.notified = 0
-                ORDER BY mj.match_score DESC
-                """
-            ).fetchall()
+    # ------------------------------------------------------------------
+    # User Preferences & Interactions
+    # ------------------------------------------------------------------
 
-    def mark_notified(self, matched_job_ids: list[int]) -> None:
-        """Mark a list of matched job IDs as notified."""
-        if not matched_job_ids:
-            return
+    def set_preference(self, key: str, value: str) -> None:
         with self._connect() as conn:
-            conn.executemany(
-                "UPDATE matched_jobs SET notified = 1 WHERE id = ?",
-                [(mid,) for mid in matched_job_ids],
+            conn.execute(
+                """
+                INSERT INTO user_preferences (key, value, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (key, value, datetime.utcnow().isoformat()),
             )
+
+    def get_preference(self, key: str, default: str = None) -> Optional[str]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM user_preferences WHERE key = ?", (key,)).fetchone()
+            return row["value"] if row else default
+
+    def log_interaction(self, job_id: int, event_type: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO interaction_history (job_id, event_type) VALUES (?, ?)",
+                (job_id, event_type),
+            )
+
+    # ------------------------------------------------------------------
+    # Application Tracking
+    # ------------------------------------------------------------------
+
+    def update_application_status(
+        self, job_id: int, status: str, notes: str = None, resume_version: str = None, applied_at: str = None
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO applications (job_id, status, notes, resume_version, applied_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET 
+                    status=excluded.status, 
+                    notes=COALESCE(excluded.notes, applications.notes),
+                    resume_version=COALESCE(excluded.resume_version, applications.resume_version),
+                    applied_at=COALESCE(excluded.applied_at, applications.applied_at),
+                    updated_at=excluded.updated_at
+                """,
+                (job_id, status, notes, resume_version, applied_at, datetime.utcnow().isoformat()),
+            )
+
+    # ------------------------------------------------------------------
+    # Analytics & Monitoring
+    # ------------------------------------------------------------------
+
+    def log_scrape(self, url: str, status: str, error_message: str = None, duration_ms: int = None) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO scraper_logs (url, status, error_message, duration_ms) VALUES (?, ?, ?, ?)",
+                (url, status, error_message, duration_ms),
+            )
+
+    def update_skill_gap(self, skill: str, impact_score: float = 0.0) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO skill_gaps (skill, frequency, impact_score, updated_at)
+                VALUES (?, 1, ?, ?)
+                ON CONFLICT(skill) DO UPDATE SET 
+                    frequency = frequency + 1,
+                    impact_score = MAX(impact_score, excluded.impact_score),
+                    updated_at = excluded.updated_at
+                """,
+                (skill, impact_score, datetime.utcnow().isoformat()),
+            )
+
+    def record_metric(self, name: str, value: float, dimension: str = None) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO analytics_metrics (metric_name, metric_value, dimension) VALUES (?, ?, ?)",
+                (name, value, dimension),
+            )
+
+    # ------------------------------------------------------------------
+    # Stats update
+    # ------------------------------------------------------------------
 
     def stats(self) -> dict:
         """Return basic statistics for logging / monitoring."""
@@ -236,6 +347,9 @@ class Database:
                 "companies": conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0],
                 "jobs": conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0],
                 "matched_jobs": conn.execute("SELECT COUNT(*) FROM matched_jobs").fetchone()[0],
+                "applied_jobs": conn.execute("SELECT COUNT(*) FROM applications WHERE status='APPLIED'").fetchone()[0],
+                "failed_scrapes": conn.execute("SELECT COUNT(*) FROM scraper_logs WHERE status='FAILED'").fetchone()[0],
+                "skill_gaps": conn.execute("SELECT COUNT(*) FROM skill_gaps").fetchone()[0],
                 "notified": conn.execute(
                     "SELECT COUNT(*) FROM matched_jobs WHERE notified=1"
                 ).fetchone()[0],

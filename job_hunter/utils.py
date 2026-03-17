@@ -23,43 +23,52 @@ def setup_logging(level: int = logging.INFO) -> None:
     """Configure root logger with a consistent format (both console and file)."""
     from pathlib import Path
     import sys
+    import os
     
-    # Create logs directory if it doesn't exist
+    # Create logs directory in parent of job_hunter module
     log_dir = Path(__file__).parent.parent / "logs"
     log_dir.mkdir(exist_ok=True)
     
-    # Create log file path with timestamp
+    # Create fixed name for the current session log and a symlink if possible, or just timestamped
     from datetime import datetime
-    log_filename = log_dir / f"job_hunter_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    log_filename = log_dir / f"system_{timestamp}.log"
+    latest_log = log_dir / "latest.log"
     
-    # Configure root logger
+    # Root logger config
     root_logger = logging.getLogger()
     root_logger.setLevel(level)
     
-    # Clear any existing handlers
-    root_logger.handlers = []
+    # Clear any existing handlers to avoid duplicates
+    for handler in root_logger.handlers[:]:
+        root_logger.removeHandler(handler)
     
-    # Format
+    # Pro-level format: [Timestamp] [LEVEL] [PID:TID] [Logger] Message
     formatter = logging.Formatter(
-        "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+        "[%(asctime)s] [%(levelname)-7s] [PID:%(process)d] [%(name)s] %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S"
     )
     
-    # Console handler with UTF-8 support
+    # Console handler
     console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(level)
     console_handler.setFormatter(formatter)
     root_logger.addHandler(console_handler)
     
-    # File handler with UTF-8 encoding
+    # File handler
     file_handler = logging.FileHandler(log_filename, encoding='utf-8')
-    file_handler.setLevel(level)
     file_handler.setFormatter(formatter)
     root_logger.addHandler(file_handler)
     
-    # Silence noisy third-party loggers
-    for noisy in ("httpx", "httpcore", "urllib3", "charset_normalizer"):
+    # Also log to latest.log (overwriting each run)
+    latest_handler = logging.FileHandler(latest_log, mode='w', encoding='utf-8')
+    latest_handler.setFormatter(formatter)
+    root_logger.addHandler(latest_handler)
+    
+    # Silence noisy dependencies
+    for noisy in ("httpx", "httpcore", "urllib3", "charset_normalizer", "playwright"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    logging.info("Logging initialized. Session log: %s", log_filename)
 
 
 # ---------------------------------------------------------------------------

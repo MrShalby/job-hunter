@@ -17,21 +17,15 @@ Orchestrates the full pipeline:
   11. Run on a schedule (every N hours)
 """
 
+import argparse
+import threading
 import logging
 import sys
 from datetime import datetime, timezone
-
 from config import load_config
 from database import Database
-from resume_analyzer import ResumeAnalyzer
-from github_analyzer import GitHubAnalyzer
-from profile_builder import ProfileBuilder
-from company_finder import CompanyFinder
-from career_page_detector import CareerPageDetector
-from job_scraper import JobScraper
-from job_matcher import JobMatcher
-from telegram_notifier import TelegramNotifier
 from scheduler import Scheduler
+from agents.orchestrator import Orchestrator
 from utils import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -42,172 +36,45 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 def run_pipeline() -> None:
-    """Execute the complete job hunting pipeline (one full scan)."""
+    """Execute the complete job hunting pipeline using the Multi-Agent Orchestrator."""
 
-    # --------------------------------------------------
-    # 1. Configuration
-    # --------------------------------------------------
+    # 1. Configuration & DB
     cfg = load_config()
-    logger.info("=== AI Job Hunting Agent | %s ===", datetime.now(timezone.utc).isoformat())
-    logger.info("Target country: %s | GitHub: %s", cfg.country, cfg.github_username)
-
-    # --------------------------------------------------
-    # 2. Initialise shared services
-    # --------------------------------------------------
     db = Database(cfg.db_path)
+    logger.info("=== AI Job Hunting Agent | %s ===", datetime.now(timezone.utc).isoformat())
 
-    # --------------------------------------------------
-    # 3. Resume analysis
-    # --------------------------------------------------
-    resume_data = None
-    try:
-        analyzer = ResumeAnalyzer(groq_api_key=cfg.groq_api_key)
-        resume_data = analyzer.analyze(cfg.resume_path)
-    except FileNotFoundError:
-        logger.warning(
-            "Resume not found at '%s'. Skipping resume analysis.", cfg.resume_path
-        )
-    except Exception as exc:
-        logger.error("Resume analysis failed: %s", exc)
-
-    # --------------------------------------------------
-    # 4. GitHub analysis
-    # --------------------------------------------------
-    github_data = None
-    try:
-        gh_analyzer = GitHubAnalyzer()
-        github_data = gh_analyzer.analyze(cfg.github_username)
-    except Exception as exc:
-        logger.error("GitHub analysis failed: %s", exc)
-
-    # --------------------------------------------------
-    # 5. Build user profile (requires at least one source)
-    # --------------------------------------------------
-    if resume_data is None and github_data is None:
-        logger.critical("No profile data available (resume + GitHub both failed). Aborting.")
-        return
-
-    from resume_analyzer import ResumeData
-    from github_analyzer import GitHubData
-
-    builder = ProfileBuilder()
-    profile = builder.build(
-        resume_data=resume_data or ResumeData(),
-        github_data=github_data or GitHubData(username=cfg.github_username),
-        country=cfg.country,
-    )
-    logger.info("User profile ready: %s skills, %s roles", len(profile.skills), len(profile.roles))
-
-    # --------------------------------------------------
-    # 6. Load companies filtered by country
-    # --------------------------------------------------
+    # 2. Company Discovery
+    from company_finder import CompanyFinder
     finder = CompanyFinder(db=db, csv_path=cfg.companies_csv)
     companies = finder.load_and_filter(cfg.country, limit=cfg.max_companies_per_run)
 
     if not companies:
-        logger.warning("No companies found for country '%s'. Check companies.csv.", cfg.country)
+        logger.warning("No companies found for country '%s'.", cfg.country)
         return
 
-    # --------------------------------------------------
-    # 7. Detect career pages
-    # --------------------------------------------------
-    detector = CareerPageDetector(timeout=cfg.request_timeout)
-    companies_with_careers = detector.detect_many(companies)
+    # 3. Multi-Agent Orchestration
+    orchestrator = Orchestrator(cfg, db)
+    
+    start_time = datetime.now()
+    total_scraped, total_matched = orchestrator.run_full_scan(companies)
+    duration = (datetime.now() - start_time).total_seconds() * 1000
 
-    # Persist detected career URLs
-    for company in companies_with_careers:
-        if company.career_url:
-            db.update_career_url(company.id, company.career_url)
-
-    if not companies_with_careers:
-        logger.warning("No career pages detected for any company. Done for this run.")
-        return
-
-    # --------------------------------------------------
-    # 8. Scrape jobs + 9. LLM matching
-    # --------------------------------------------------
-    scraper = JobScraper(playwright_timeout=cfg.playwright_timeout)
-    matcher = JobMatcher(
-        groq_api_key=cfg.groq_api_key,
-        threshold=cfg.match_score_threshold,
-    )
-    notifier = TelegramNotifier(
-        bot_token=cfg.telegram_bot_token,
-        chat_id=cfg.telegram_chat_id,
-    )
-
-    total_scraped = 0
-    total_matched = 0
-
-    for company in companies_with_careers:
-        logger.info("Scraping %s @ %s", company.name, company.career_url)
-
-        try:
-            jobs = scraper.scrape(
-                career_url=company.career_url,
-                base_url=company.website,
-            )
-        except Exception as exc:
-            logger.error("Scraping failed for %s: %s", company.name, exc)
-            continue
-
-        total_scraped += len(jobs)
-
-        # Persist raw jobs (deduplication handled by DB)
-        new_job_rows: list[dict] = []
-        for job in jobs:
-            job_id = db.insert_job(
-                company_id=company.id,
-                title=job.title,
-                location=job.location,
-                description=job.description,
-                apply_link=job.apply_link,
-            )
-            if job_id:
-                new_job_rows.append({"id": job_id, "job": job})
-
-        if not new_job_rows:
-            logger.debug("No new jobs for %s (all already seen).", company.name)
-            continue
-
-        # Run LLM matching on new jobs only
-        new_jobs = [r["job"] for r in new_job_rows]
-        matches = matcher.filter_matches(new_jobs, profile, company_name=company.name)
-        total_matched += len(matches)
-
-        # Persist matched jobs
-        for match in matches:
-            # Find the corresponding DB job_id
-            for row, job in zip(new_job_rows, new_jobs):
-                if job.apply_link == match.job.apply_link:
-                    db.insert_matched_job(
-                        job_id=row["id"],
-                        score=match.score,
-                        reason=match.reason,
-                    )
-                    break
+    # 4. Analytics
+    orchestrator.analytics_agent.track_run_metrics(total_scraped, total_matched, int(duration))
 
     logger.info(
-        "Run complete — scraped: %d | matched: %d", total_scraped, total_matched
+        "Run complete — scraped: %d | matched: %d | duration: %ds", 
+        total_scraped, total_matched, duration/1000
     )
+    print("\n" + "="*50)
+    print(f"🚀 FINISHED ONE RUN | Total Scraped: {total_scraped} | Matches Found: {total_matched}")
+    print("="*50 + "\n")
 
-    # --------------------------------------------------
-    # 10. Send Telegram alerts for all pending notifications
-    # --------------------------------------------------
-    pending = db.get_unnotified_matched_jobs()
-    if pending:
-        notified_ids = notifier.send_job_alerts(pending)
-        db.mark_notified(notified_ids)
-    else:
-        logger.info("No new Telegram alerts to send.")
-
-    # --------------------------------------------------
-    # 11. Log DB stats
-    # --------------------------------------------------
+    # 5. DB Stats
     stats = db.stats()
     logger.info(
-        "DB stats → companies: %d | jobs: %d | matched: %d | notified: %d",
-        stats["companies"], stats["jobs"], stats["matched_jobs"], stats["notified"],
+        "DB summary -> companies: %d | jobs: %d | matched: %d | applied: %d",
+        stats["companies"], stats["jobs"], stats["matched_jobs"], stats["applied_jobs"]
     )
 
 
@@ -215,17 +82,51 @@ def run_pipeline() -> None:
 # Entry point
 # ---------------------------------------------------------------------------
 
-def main() -> None:
-    setup_logging(logging.INFO)
-
+def start_dashboard() -> None:
+    """Start the Flask dashboard in a separate process/thread."""
+    from dashboard.app import app
     cfg = load_config()
-    scheduler = Scheduler(interval_hours=cfg.scheduler_interval_hours)
+    logger.info("Starting dashboard on port %d...", cfg.dashboard_port)
+    app.run(host="0.0.0.0", port=cfg.dashboard_port, debug=False, use_reloader=False)
 
-    try:
+def main() -> None:
+    parser = argparse.ArgumentParser(description="AI Job Hunting Platform - Control CLI")
+    parser.add_argument("--now", action="store_true", help="Run the pipeline once immediately")
+    parser.add_argument("--scheduler", action="store_true", help="Start the pipeline on a schedule")
+    parser.add_argument("--dashboard", action="store_true", help="Start the Flask dashboard")
+    parser.add_argument("--all", action="store_true", help="Run both scheduler and dashboard")
+    
+    args = parser.parse_args()
+    
+    setup_logging(logging.INFO)
+    cfg = load_config()
+    
+    if not any([args.now, args.scheduler, args.dashboard, args.all]):
+        parser.print_help()
+        return
+
+    if args.now:
+        logger.info("Executing immediate pipeline run...")
+        run_pipeline()
+
+    if args.all:
+        logger.info("Starting complete career operating system (Scheduler + Dashboard)...")
+        # Start dashboard in a thread
+        db_thread = threading.Thread(target=start_dashboard, daemon=True)
+        db_thread.start()
+        
+        # Run scheduler in main thread
+        scheduler = Scheduler(interval_hours=cfg.scheduler_interval_hours)
         scheduler.start(run_pipeline)
-    except KeyboardInterrupt:
-        logger.info("Shutting down. Goodbye!")
-        sys.exit(0)
+        return
+
+    if args.scheduler:
+        logger.info("Starting job hunter scheduler...")
+        scheduler = Scheduler(interval_hours=cfg.scheduler_interval_hours)
+        scheduler.start(run_pipeline)
+
+    if args.dashboard:
+        start_dashboard()
 
 
 if __name__ == "__main__":

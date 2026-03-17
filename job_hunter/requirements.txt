@@ -11,3 +11,4 @@ aiohttp>=3.9.0
 aiofiles>=23.2.0
 lxml>=4.9.0
 pandas>=2.1.0
+flask>=3.0.0

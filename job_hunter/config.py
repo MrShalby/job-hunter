@@ -25,6 +25,9 @@ class Config(BaseModel):
     groq_api_key: str = Field(..., description="Groq API key for LLM inference")
     telegram_bot_token: str = Field(..., description="Telegram Bot token")
     telegram_chat_id: str = Field(..., description="Telegram chat ID to send alerts to")
+    groq_model: str = Field(
+        default="llama-3.3-70b-versatile", description="Groq model ID to use"
+    )
 
     # --- User Settings ---
     country: str = Field(default="Canada", description="Target country to filter jobs")
@@ -55,6 +58,7 @@ class Config(BaseModel):
 
     # --- Database ---
     db_path: str = Field(default="job_hunter.db", description="SQLite database file path")
+    dashboard_port: int = Field(default=5000, description="Port for the Flask dashboard")
 
     # --- Paths ---
     companies_csv: str = Field(
@@ -78,11 +82,13 @@ def load_config() -> Config:
             country=os.getenv("COUNTRY", "Canada"),
             github_username=os.environ["GITHUB_USERNAME"],
             resume_path=os.getenv("RESUME_PATH", str(PROJECT_ROOT / "resume.pdf")),
+            groq_model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
             match_score_threshold=int(os.getenv("MATCH_SCORE_THRESHOLD", "7")),
             scheduler_interval_hours=float(os.getenv("SCHEDULER_INTERVAL_HOURS", "6")),
             max_companies_per_run=int(os.getenv("MAX_COMPANIES_PER_RUN", "50")),
             db_path=os.getenv("DB_PATH", str(PROJECT_ROOT / "job_hunter.db")),
             companies_csv=os.getenv("COMPANIES_CSV", str(PROJECT_ROOT / "companies.csv")),
+            dashboard_port=int(os.getenv("DASHBOARD_PORT", "5000")),
         )
         return cfg
     except KeyError as e:

@@ -12,35 +12,10 @@ from typing import Optional
 
 import pdfplumber
 from groq import Groq
-from pydantic import BaseModel, Field
-
+from models import ResumeData
 from utils import clean_text, truncate
 
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Data model
-# ---------------------------------------------------------------------------
-
-class ResumeData(BaseModel):
-    """Structured output after processing the resume."""
-
-    skills: list[str] = Field(default_factory=list, description="Technical skills")
-    technologies: list[str] = Field(default_factory=list, description="Tools / frameworks")
-    preferred_roles: list[str] = Field(default_factory=list, description="Job titles user targets")
-    seniority_level: str = Field(default="mid", description="junior | mid | senior | lead")
-    summary: str = Field(default="", description="Short professional summary")
-
-    def merge(self, other: "ResumeData") -> "ResumeData":
-        """Merge two ResumeData objects (useful for multi-page resumes)."""
-        return ResumeData(
-            skills=list(set(self.skills + other.skills)),
-            technologies=list(set(self.technologies + other.technologies)),
-            preferred_roles=list(set(self.preferred_roles + other.preferred_roles)),
-            seniority_level=self.seniority_level or other.seniority_level,
-            summary=self.summary or other.summary,
-        )
 
 
 # ---------------------------------------------------------------------------

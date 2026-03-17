@@ -25,17 +25,7 @@ logger = logging.getLogger(__name__)
 # Data model
 # ---------------------------------------------------------------------------
 
-from pydantic import BaseModel, Field
-
-
-class Company(BaseModel):
-    """Lightweight company record used within the pipeline."""
-
-    id: int = -1
-    name: str
-    website: str
-    country: str
-    career_url: Optional[str] = None
+from models import Company
 
 
 # ---------------------------------------------------------------------------

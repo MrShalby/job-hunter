@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Career OS | Nexus Intelligence</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg: #030712;
+            --surface: rgba(30, 41, 59, 0.5);
+            --primary: #38bdf8;
+            --primary-glow: rgba(56, 189, 248, 0.2);
+            --secondary: #818cf8;
+            --accent: #f472b6;
+            --text: #f8fafc;
+            --text-dim: #94a3b8;
+            --border: rgba(255, 255, 255, 0.1);
+        }
+
+        * { box-sizing: border-box; }
+        
+        body {
+            font-family: 'Outfit', sans-serif;
+            background: var(--bg);
+            background-image: 
+                radial-gradient(circle at 10% 20%, rgba(56, 189, 248, 0.05) 0%, transparent 40%),
+                radial-gradient(circle at 90% 80%, rgba(129, 140, 248, 0.05) 0%, transparent 40%);
+            color: var(--text);
+            margin: 0;
+            padding: 2rem;
+            min-height: 100vh;
+            line-height: 1.5;
+        }
+
+        .glass {
+            background: var(--surface);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--border);
+            border-radius: 1.5rem;
+            padding: 1.5rem;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        /* Layout */
+        .dashboard-container {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 1.5rem;
+        }
+
+        .header {
+            grid-column: span 12;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            font-weight: 600;
+            background: linear-gradient(to right, var(--primary), var(--secondary));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin: 0;
+        }
+
+        /* Stats Cards */
+        .stat-card {
+            grid-column: span 3;
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .stat-card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; width: 4px; height: 100%;
+            background: var(--primary);
+        }
+
+        .stat-label {
+            color: var(--text-dim);
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.1rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .stat-value {
+            font-size: 2.2rem;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        /* Main Content */
+        .main-col { grid-column: span 8; }
+        .side-col { grid-column: span 4; display: flex; flex-direction: column; gap: 1.5rem; }
+
+        /* Components */
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+
+        h2 { font-size: 1.25rem; font-weight: 500; margin: 0; display: flex; align-items: center; gap: 0.5rem; }
+        
+        /* Tables & Lists */
+        .scroll-area { max-height: 500px; overflow-y: auto; padding-right: 0.5rem; }
+        .scroll-area::-webkit-scrollbar { width: 4px; }
+        .scroll-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
+
+        .job-match-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1rem;
+            margin-bottom: 0.75rem;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 1rem;
+            border: 1px solid transparent;
+            cursor: pointer;
+        }
+
+        .job-match-item:hover {
+            background: rgba(255, 255, 255, 0.05);
+            border-color: var(--primary-glow);
+            transform: translateX(4px);
+        }
+
+        .job-info h3 { font-size: 1rem; margin: 0 0 0.25rem 0; font-weight: 500; }
+        .job-info p { font-size: 0.85rem; color: var(--text-dim); margin: 0; }
+
+        .job-score {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            font-size: 1.1rem;
+            border: 2px solid var(--primary);
+            color: var(--primary);
+            background: var(--primary-glow);
+        }
+
+        /* Skill Gaps */
+        .skill-chip {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: var(--card);
+            padding: 0.75rem 1rem;
+            border-radius: 0.75rem;
+            margin-bottom: 0.5rem;
+            border: 1px solid var(--border);
+        }
+
+        .skill-chip .freq { color: var(--primary); font-weight: 600; font-family: 'JetBrains Mono'; }
+
+        /* System Logs */
+        .tag-log {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            padding: 0.5rem;
+            border-left: 2px solid var(--border);
+            margin-bottom: 0.25rem;
+            color: var(--text-dim);
+        }
+        .tag-log.success { border-color: #10b981; color: #a7f3d0; }
+        .tag-log.failed { border-color: #ef4444; color: #fecaca; }
+
+        .system-status {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.8rem;
+            color: #10b981;
+        }
+        .pulse {
+            width: 8px;
+            height: 8px;
+            background: #10b981;
+            border-radius: 50%;
+            box-shadow: 0 0 0 rgba(16, 185, 129, 0.4);
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+            70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+
+        /* Modal */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            backdrop-filter: blur(4px);
+            z-index: 100;
+            justify-content: center;
+            align-items: center;
+        }
+        .modal {
+            width: 90%;
+            max-width: 600px;
+            background: #1e293b;
+            padding: 2rem;
+            border-radius: 1.5rem;
+            border: 1px solid var(--primary);
+            position: relative;
+        }
+        .modal-close {
+            position: absolute;
+            top: 1rem; right: 1rem;
+            cursor: pointer;
+            color: var(--text-dim);
+            font-size: 1.5rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="dashboard-container">
+        <!-- Header -->
+        <div class="header">
+            <div>
+                <h1>Career Intelligence OS</h1>
+                <p style="color:var(--text-dim); margin-top:0.25rem;">Nexus Multi-Agent Orchestrator v1.0</p>
+            </div>
+            <div class="system-status">
+                <div class="pulse"></div>
+                SYSTEM ONLINE
+            </div>
+        </div>
+
+        <!-- Global Stats -->
+        <div class="stat-card glass">
+            <div class="stat-label">Companies Tracked</div>
+            <div class="stat-value" id="stat-companies">{{ stats.companies }}</div>
+        </div>
+        <div class="stat-card glass">
+            <div class="stat-label">Intelligence Yield</div>
+            <div class="stat-value" id="stat-jobs">{{ stats.jobs }}</div>
+        </div>
+        <div class="stat-card glass">
+            <div class="stat-label">High-Tier Matches</div>
+            <div class="stat-value" id="stat-matches">{{ stats.matched_jobs }}</div>
+        </div>
+        <div class="stat-card glass">
+            <div class="stat-label">Active Applications</div>
+            <div class="stat-value" id="stat-applied">{{ stats.applied_jobs }}</div>
+        </div>
+
+        <!-- Left Column: Matches & Insights -->
+        <div class="main-col glass">
+            <div class="card-header">
+                <h2>Recent Matches & AI Pitch</h2>
+                <div style="font-size: 0.8rem; color: var(--text-dim)">Click for reasoning</div>
+            </div>
+            <div class="scroll-area" id="match-list">
+                <p style="text-align:center; padding: 2rem; color: var(--text-dim)">Awaiting agent signals...</p>
+            </div>
+        </div>
+
+        <!-- Right Column: Analytics & Health -->
+        <div class="side-col">
+            <!-- Charts -->
+            <div class="glass" style="padding:1.25rem;">
+                <h2 style="margin-bottom:1rem;">Match Score Distribution</h2>
+                <canvas id="scoreChart" height="150"></canvas>
+            </div>
+
+            <!-- Skill Gaps -->
+            <div class="glass">
+                <h2 style="margin-bottom:1rem;">Market Skill Deficits</h2>
+                <div id="skill-list-container">
+                    <p style="color:var(--text-dim)">Analyzing requirements...</p>
+                </div>
+            </div>
+
+            <!-- Activity Logs -->
+            <div class="glass">
+                <h2 style="margin-bottom:1rem;">Pipeline Activity (Live)</h2>
+                <div class="scroll-area" id="log-list" style="max-height: 200px;">
+                    <p style="color:var(--text-dim)">Waiting for heartbeat...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal for Match Details -->
+    <div id="info-modal" class="modal-overlay" onclick="closeModal(event)">
+        <div class="modal" onclick="event.stopPropagation()">
+            <span class="modal-close" onclick="closeModal()">&times;</span>
+            <h2 id="modal-title" style="color:var(--primary); font-size: 1.5rem; margin-bottom: 0.5rem;">Job Title</h2>
+            <p id="modal-company" style="font-weight: 500; margin-bottom: 1.5rem;">Company Name</p>
+            <div style="background: rgba(0,0,0,0.2); padding: 1.5rem; border-radius: 1rem; border-left: 2px solid var(--primary);">
+                <h3 style="font-size: 0.9rem; text-transform: uppercase; color: var(--text-dim); margin-bottom: 0.75rem;">AI Match Insight</h3>
+                <p id="modal-reason" style="margin: 0; line-height: 1.6;">Reasoning here...</p>
+            </div>
+            <div style="margin-top: 1.5rem; display: flex; justify-content: flex-end;">
+                <a id="modal-link" href="#" target="_blank" class="glass" style="text-decoration: none; color: var(--primary); padding: 0.5rem 1rem; border-color: var(--primary);">Visit Career Page</a>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        async function updateStats() {
+            const res = await fetch('/api/stats');
+            const data = await res.json();
+            document.getElementById('stat-companies').textContent = data.companies;
+            document.getElementById('stat-jobs').textContent = data.jobs;
+            document.getElementById('stat-matches').textContent = data.matched_jobs;
+            document.getElementById('stat-applied').textContent = data.applied_jobs;
+        }
+
+        async function loadMatches() {
+            const res = await fetch('/api/recent-matches');
+            const data = await res.json();
+            const container = document.getElementById('match-list');
+            
+            if (data.length === 0) {
+                container.innerHTML = '<p style="text-align:center; padding: 2rem; color: var(--text-dim)">No matches found yet. The agents are scanning...</p>';
+                return;
+            }
+
+            container.innerHTML = data.map(m => `
+                <div class="job-match-item" onclick="openModal('${m.title.replace(/'/g, "\\'")}', '${m.name.replace(/'/g, "\\'")}', '${m.match_reason.replace(/'/g, "\\'")}', '${m.apply_link}')">
+                    <div class="job-info">
+                        <h3>${m.title}</h3>
+                        <p>${m.name} • ${m.location || 'Distributed'}</p>
+                    </div>
+                    <div class="job-score">${m.match_score}</div>
+                </div>
+            `).join('');
+        }
+
+        async function loadSkillGaps() {
+            const res = await fetch('/api/skill-gaps');
+            const data = await res.json();
+            const container = document.getElementById('skill-list-container');
+            
+            if (data.length === 0) return;
+
+            container.innerHTML = data.map(s => `
+                <div class="skill-chip">
+                    <span>${s.skill}</span>
+                    <span class="freq">${s.frequency}x</span>
+                </div>
+            `).join('');
+        }
+
+        async function loadLogs() {
+            const res = await fetch('/api/scraper-logs');
+            const data = await res.json();
+            const container = document.getElementById('log-list');
+            
+            if (data.length === 0) return;
+
+            container.innerHTML = data.map(l => {
+                const domain = new URL(l.url).hostname;
+                const statusClass = l.status.toLowerCase();
+                const time = new Date(l.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                return `<div class="tag-log ${statusClass}">[${time}] ${l.status}: Scanned ${domain} (${l.duration_ms}ms)</div>`;
+            }).join('');
+        }
+
+        let scoreChart;
+        async function loadCharts() {
+            const res = await fetch('/api/analytics/scores');
+            const data = await res.json();
+            
+            const labels = data.map(d => `Score ${d.score_bucket}`);
+            const values = data.map(d => d.count);
+
+            const ctx = document.getElementById('scoreChart').getContext('2d');
+            
+            if (scoreChart) scoreChart.destroy();
+            
+            scoreChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Jobs Found',
+                        data: values,
+                        backgroundColor: '#38bdf8',
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    scales: {
+                        y: { beginAtZero: true, grid: { color: 'rgba(255,255,255,0.05)' } },
+                        x: { grid: { display:false } }
+                    },
+                    plugins: { legend: { display: false } }
+                }
+            });
+        }
+
+        function openModal(title, company, reason, link) {
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-company').textContent = company;
+            document.getElementById('modal-reason').textContent = reason;
+            document.getElementById('modal-link').href = link;
+            document.getElementById('info-modal').style.display = 'flex';
+        }
+
+        function closeModal(e) {
+            document.getElementById('info-modal').style.display = 'none';
+        }
+
+        // Auto-refresh loop
+        function refresh() {
+            updateStats();
+            loadMatches();
+            loadSkillGaps();
+            loadLogs();
+            loadCharts();
+        }
+
+        refresh();
+        setInterval(refresh, 30000); // UI Refresh every 30s
+    </script>
+</body>
+</html>
